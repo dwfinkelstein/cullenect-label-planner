@@ -5,12 +5,15 @@ import csv
 import io
 import json
 import re
+from collections.abc import Iterator
 
 from pydantic import ValidationError
 
 from .models import Label
 
 MAX_CSV_BYTES = 2 * 1024 * 1024
+MAX_CSV_ROWS = 1000
+MAX_CSV_COLUMNS = 64
 FORMAT_HEADER = "Cullenect CSV version"
 FORMAT_VERSION = "1"
 
@@ -55,10 +58,29 @@ def _export_value(field: str, value):
     return value
 
 
+class _ExportBuffer(io.StringIO):
+    def __init__(self):
+        super().__init__(newline="")
+        self.byte_count = 0
+
+    def write(self, text: str) -> int:
+        try:
+            self.byte_count += len(text.encode("utf-8"))
+        except UnicodeEncodeError as exc:
+            raise CsvError("A label contains text CSV cannot encode. Use a JSON backup.") from exc
+        if self.byte_count > MAX_CSV_BYTES:
+            raise CsvError("CSV export exceeds 2 MiB. Use a JSON backup for the full library.")
+        return super().write(text)
+
+
 def export_labels(labels: list[Label]) -> str:
-    buffer = io.StringIO(newline="")
+    if len(labels) > MAX_CSV_ROWS:
+        raise CsvError(f"CSV supports up to {MAX_CSV_ROWS} labels per file. Use a JSON backup for the full library.")
+    buffer = _ExportBuffer()
+    buffer.write("\ufeff")
     writer = csv.writer(buffer)
     writer.writerow([*FIELDS, FORMAT_HEADER])
+    cell_limit = csv.field_size_limit()
     for label in labels:
         data = label.model_dump()
         values = []
@@ -66,12 +88,39 @@ def export_labels(labels: list[Label]) -> str:
             value = data[path[0]]
             if len(path) == 2:
                 value = value[path[1]]
-            values.append(_export_value(field, value))
+            value = _export_value(field, value)
+            if isinstance(value, str) and (len(value) > cell_limit or "\0" in value):
+                raise CsvError(f"A label's {field} exceeds CSV cell limits. Use a JSON backup.")
+            values.append(value)
         writer.writerow([*values, FORMAT_VERSION])
-    return "\ufeff" + buffer.getvalue()
+    return buffer.getvalue()
 
 
-def _read_csv(text: str) -> tuple[list[str], list[tuple[int, list[str]]]]:
+def _limit_columns(lines: Iterator[str]) -> Iterator[str]:
+    """Reject wide records before csv.reader allocates their field lists."""
+    state = "start"
+    columns = 1
+    for line_number, line in enumerate(lines, start=1):
+        for char in line:
+            if state == "quoted":
+                if char == '"':
+                    state = "closing_quote"
+            elif char == ",":
+                columns += 1
+                if columns > MAX_CSV_COLUMNS:
+                    raise CsvError(f"CSV supports up to {MAX_CSV_COLUMNS} columns (line {line_number}).")
+                state = "start"
+            elif char in "\r\n":
+                columns = 1
+                state = "start"
+            elif char == '"' and state in ("start", "closing_quote"):
+                state = "quoted"
+            else:
+                state = "unquoted"
+        yield line
+
+
+def _read_csv(text: str, *, keep_rows: bool = True) -> tuple[list[str], list[tuple[int, list[str]]]]:
     try:
         size = len(text.encode("utf-8"))
     except UnicodeEncodeError as exc:
@@ -80,28 +129,34 @@ def _read_csv(text: str) -> tuple[list[str], list[tuple[int, list[str]]]]:
         raise CsvError("CSV files can be up to 2 MiB. Split this file into smaller batches.")
     if "\0" in text:
         raise CsvError("CSV contains a NUL byte. Save it as UTF-8 CSV.")
-    reader = csv.reader(io.StringIO(text.removeprefix("\ufeff"), newline=""), strict=True)
+    lines = io.StringIO(text.removeprefix("\ufeff"), newline="")
+    reader = csv.reader(_limit_columns(lines), strict=True)
     try:
         headers = next(reader, [])
         if not any(header.strip() for header in headers):
             raise CsvError("CSV needs a header row.")
         rows = []
+        count = 0
         line = reader.line_num + 1
         for row in reader:
             if row:
+                count += 1
+                if count > MAX_CSV_ROWS:
+                    raise CsvError(f"CSV supports up to {MAX_CSV_ROWS} data rows. Split the file into smaller batches.")
                 if len(row) != len(headers):
                     raise CsvError(f"CSV line {line} has {len(row)} columns, expected {len(headers)}.")
-                rows.append((line, row))
+                if keep_rows:
+                    rows.append((line, row))
             line = reader.line_num + 1
     except csv.Error as exc:
         raise CsvError(f"Malformed CSV near line {reader.line_num}: {exc}.") from exc
-    if not rows:
+    if not count:
         raise CsvError("CSV has no data rows.")
     return headers, rows
 
 
 def inspect_columns(text: str) -> tuple[list[str], dict[str, int]]:
-    headers, _ = _read_csv(text)
+    headers, _ = _read_csv(text, keep_rows=False)
     normalized = [header.strip().casefold() for header in headers]
     mapping = {
         field: normalized.index(field.casefold())

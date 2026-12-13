@@ -185,12 +185,18 @@ def test_csv_mapping_requires_a_current_preview_before_append(browser):
         dialog.get_by_role("button", name="Preview labels").click()
         expect(dialog.get_by_text("washer, zinc", exact=True)).to_be_visible()
         assert page.request.get(url).json() == before
-        dialog.get_by_role("button", name="Add 2 labels").click()
+        with page.expect_response(
+            lambda response: response.url == f"{BASE}/api/library/csv/import" and response.request.method == "POST",
+        ) as imported:
+            dialog.get_by_role("button", name="Add 2 labels").click()
+        response = imported.value
+        assert response.ok
+        added = response.json()
         expect(dialog).to_be_hidden()
 
-        after = page.request.get(url).json()
-        added = after[len(before):]
-        assert after[:len(before)] == before
+        by_id = {label["id"]: label for label in page.request.get(url).json()}
+        assert len(added) == 2
+        assert all(by_id[label["id"]] == label for label in [*before, *added])
         assert [label["text1"]["text"] for label in added] == ["0007", "0007"]
         assert [label["qty"] for label in added] == [2, 3]
         assert added[0]["text2"]["text"] == "washer, zinc"

@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="cull-api-"))
 os.environ.setdefault("RENDER_CACHE", tempfile.mkdtemp(prefix="cull-api-cache-"))
 
-from app import scad, store                                    # noqa: E402
+from app import library_csv, scad, store                                    # noqa: E402
 from app.main import app                                       # noqa: E402
 from app.models import Label, TextBlock                        # noqa: E402
 
@@ -206,6 +206,109 @@ def test_rejected_csv_never_writes_a_partial_batch(text, mapping, reason):
         assert response.status_code == 422
         assert reason in response.json()["detail"]
         assert store.LIBRARY_PATH.read_bytes() == before
+
+
+def test_csv_accepts_maximum_rows_and_columns_without_confusing_quoted_delimiters():
+    field = 'quoted,"' + "," * 65 + '\nsecond line'
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer)
+    writer.writerow(["Text", *[f"Other {i}" for i in range(63)]])
+    writer.writerows([[field, *([""] * 63)]] * 1000)
+    text = buffer.getvalue()
+    inspection = client.post("/api/library/csv/columns", json={"text": text})
+    assert inspection.status_code == 200
+    assert len(inspection.json()["headers"]) == 64
+    preview = client.post("/api/library/csv/preview", json={
+        "text": text, "mapping": inspection.json()["mapping"],
+    })
+    assert preview.status_code == 200
+    assert preview.json()["count"] == 1000
+    assert preview.json()["labels"][-1]["text1"]["text"] == field
+    assert not store.LIBRARY_PATH.exists()
+
+
+@pytest.mark.parametrize(("kind", "reason", "delivered_lines"), [
+    ("rows", "1000 data rows", 1002),
+    ("header", "64 columns", 0),
+    ("record", "64 columns", 2),
+])
+def test_csv_rejects_limit_plus_one_before_building_labels(
+    kind, reason, delivered_lines, monkeypatch,
+):
+    header = ",".join(["Text", *[f"Extra {i}" for i in range(63)]]) + "\n"
+    record = "allowed" + "," * 63 + "\n"
+    text = {
+        "rows": "Text\n" + "safe\n" * 1001 + '"unread',
+        "header": header.rstrip("\n") + ",excess\n" + '"unread',
+        "record": header + record + "excess" + "," * 64 + "\n" + '"unread',
+    }[kind]
+    assert client.post("/api/library/import", json={"labels": [{"name": "sentinel"}]}).status_code == 200
+    before = store.LIBRARY_PATH.read_bytes()
+    real_reader = csv.reader
+    supplied = []
+
+    def observe(lines, **options):
+        def record_input():
+            for line in lines:
+                supplied.append(line)
+                yield line
+        return real_reader(record_input(), **options)
+
+    def unexpected_label(*_args, **_kwargs):
+        pytest.fail("CSV expanded to labels before it enforced the limits")
+
+    monkeypatch.setattr(library_csv.csv, "reader", observe)
+    monkeypatch.setattr(library_csv, "Label", unexpected_label)
+    for endpoint in ("columns", "preview", "import"):
+        supplied.clear()
+        response = client.post(f"/api/library/csv/{endpoint}", json={"text": text, "mapping": {"Text": 0}})
+        assert response.status_code == 422
+        assert reason in response.json()["detail"]
+        assert len(supplied) == delivered_lines
+        assert store.LIBRARY_PATH.read_bytes() == before
+
+
+def test_csv_export_at_row_limit_round_trips_version_and_text_prefixes():
+    texts = ["0007", "'0007", "=1+1"]
+    labels = [{"text1": {"text": texts[i % len(texts)]}} for i in range(1000)]
+    assert client.post("/api/library/import", json={"labels": labels}).status_code == 200
+
+    exported = client.get("/api/library/export.csv")
+    assert exported.status_code == 200
+    text = exported.content.decode("utf-8-sig")
+    records = list(csv.DictReader(io.StringIO(text, newline="")))
+    assert len(records) == 1000
+    assert {row["Cullenect CSV version"] for row in records} == {"1"}
+    assert [row["Text"] for row in records[:3]] == ["'0007", "''0007", "'=1+1"]
+    columns = client.post("/api/library/csv/columns", json={"text": text}).json()
+    response = client.post("/api/library/csv/preview", json={"text": text, "mapping": columns["mapping"]})
+    assert response.status_code == 200
+    assert [label["text1"]["text"] for label in response.json()["labels"]] == [
+        label["text1"]["text"] for label in labels
+    ]
+
+    assert client.post("/api/labels", json={"text1": {"text": "last"}}).status_code == 201
+    too_large = client.get("/api/library/export.csv")
+    assert too_large.status_code == 422
+    assert "1000" in too_large.json()["detail"]
+    assert len(client.get("/api/library/export").json()["labels"]) == 1001
+
+
+def test_csv_export_enforces_byte_budget_symmetrically(monkeypatch):
+    text = 'café, "003"'
+    assert client.post("/api/library/import", json={"labels": [
+        {"text1": {"text": text}, "tags": ["bin", "stock, blue"]},
+    ]}).status_code == 200
+    exported = client.get("/api/library/export.csv")
+    assert exported.status_code == 200
+    body = {"text": exported.content.decode("utf-8"), "mapping": {"Text": 0}}
+    monkeypatch.setattr(library_csv, "MAX_CSV_BYTES", len(exported.content))
+    assert client.get("/api/library/export.csv").content == exported.content
+    assert client.post("/api/library/csv/preview", json=body).json()["labels"][0]["text1"]["text"] == text
+    monkeypatch.setattr(library_csv, "MAX_CSV_BYTES", len(exported.content) - 1)
+    assert client.get("/api/library/export.csv").status_code == 422
+    assert client.post("/api/library/csv/preview", json=body).status_code == 422
+    assert client.get("/api/library/export").json()["labels"][0]["text1"]["text"] == text
 
 
 # --- plate ----------------------------------------------------------------------------

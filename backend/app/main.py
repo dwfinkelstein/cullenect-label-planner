@@ -132,8 +132,12 @@ def api_import_library(req: ImportRequest) -> list[Label]:
 
 @app.get("/api/library/export.csv")
 def api_export_library_csv() -> Response:
+    try:
+        contents = library_csv.export_labels(store.list_labels())
+    except library_csv.CsvError as exc:
+        raise HTTPException(422, str(exc)) from exc
     return Response(
-        library_csv.export_labels(store.list_labels()),
+        contents,
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="cullenect-labels.csv"'},
     )

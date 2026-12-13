@@ -76,7 +76,8 @@ printed text, second text, library name, width, quantity, surface, colour, faste
 visibility and options, hardware and tags. **Import CSV** maps columns by position, previews
 the labels, and adds the confirmed batch to the existing library. Each CSV row creates a
 new label, including rows that look alike. Use UTF-8 CSV with a comma separator and a
-header row. Import files can be up to 2 MiB.
+header row. CSV files can be up to 2 MiB, 1,000 data rows and 64 columns. Split larger
+import files into smaller batches. Use JSON backup for a library that exceeds CSV limits.
 
 Generic spreadsheets can use semicolon-separated tags or a JSON array of strings. The
 export writes tags as arrays so punctuation survives a round-trip. Exported CSVs also mark

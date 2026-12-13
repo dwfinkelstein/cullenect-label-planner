@@ -95,7 +95,8 @@ export function CsvImportDialog({ onCancel, onDone }: {
         </header>
         <div className="space-y-4 p-5">
           <p className="text-sm text-slate-300">
-            Add labels from a UTF-8, comma-separated file with column headers. JSON backups preserve IDs and styling.
+            Add labels from a UTF-8, comma-separated file with column headers, up to 1,000 rows and 64 columns.
+            JSON backups preserve IDs and styling.
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <input id="csv-file" type="file" accept=".csv,text/csv" disabled={busy} className="peer sr-only"
