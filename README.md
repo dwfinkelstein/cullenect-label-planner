@@ -61,13 +61,34 @@ docker run -p 8080:80 -v cullenect-data:/data ghcr.io/dwfinkelstein/cullenect-la
 
 Then open <http://localhost:8080>. The image carries its own renderer and fonts, so there's
 nothing else to set up. Your labels live in the `cullenect-data` volume and survive upgrades —
-and **Export JSON** in the app gives you a file you can keep or move to another machine.
+and **Export JSON backup** in the app gives you a file you can keep or move to another machine.
 
 From a clone instead:
 
 ```bash
 docker compose up --build     # http://localhost:8080
 ```
+
+## Spreadsheet CSV and JSON backups
+
+Use **Export CSV** to edit supported label fields in a spreadsheet. One row holds the
+printed text, second text, library name, width, quantity, surface, colour, fastener
+visibility and options, hardware and tags. **Import CSV** maps columns by position, previews
+the labels, and adds the confirmed batch to the existing library. Each CSV row creates a
+new label, including rows that look alike. Use UTF-8 CSV with a comma separator and a
+header row. CSV files can be up to 2 MiB, 1,000 data rows and 64 columns. Split larger
+import files into smaller batches. Use JSON backup for a library that exceeds CSV limits.
+
+Generic spreadsheets can use semicolon-separated tags or a JSON array of strings. The
+export writes tags as arrays so punctuation survives a round-trip. Exported CSVs also mark
+their format version and use reversible apostrophe prefixes on formula-like text and texts
+with leading zeros. Keep the format version column for a Cullenect round-trip. When
+editing CSVs in a spreadsheet, import label text columns as Text to preserve values that
+look like numbers.
+
+Use **Export JSON backup** and **Restore JSON backup** to preserve IDs, timestamps and
+styling such as fonts and alignment. Restoring a JSON backup replaces the library. CSV
+leaves out backup-only fields and gives imported rows new IDs.
 
 ## How it works
 
@@ -131,7 +152,9 @@ cd backend && python -m pytest tests -q
 | POST | `/api/plate` · `/api/plate/estimate` | packed plate → 3MF · layout only |
 | GET | `/api/icons/{head,driver,fastener,hardware}.svg` | picker thumbnails |
 | GET | `/api/accessories/{kind}` | socket test-fit / negative volume |
-| GET/POST | `/api/library/export` · `/api/library/import` | JSON round-trip |
+| GET/POST | `/api/library/export` · `/api/library/import` | JSON backup and restore |
+| GET | `/api/library/export.csv` | spreadsheet export |
+| POST | `/api/library/csv/columns` · `/api/library/csv/preview` · `/api/library/csv/import` | CSV headers · dry-run · append |
 | GET | `/api/meta` · `/api/health` | options · renderer and font status |
 
 Renders are content-addressed and cached, so an unchanged label never re-renders.

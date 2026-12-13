@@ -5,6 +5,26 @@ async function json<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>
 }
 
+export type CsvMapping = Record<string, number>
+export type CsvColumns = {
+  headers: string[]
+  fields: string[]
+  mapping: CsvMapping
+  format_column: number | null
+}
+export type CsvPreview = { count: number; labels: Label[] }
+
+async function csvRequest<T>(path: string, body: { text: string; mapping?: CsvMapping }): Promise<T> {
+  const response = await fetch(`/api/library/csv/${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (response.ok) return response.json() as Promise<T>
+  const payload = await response.json().catch(() => null)
+  throw new Error(typeof payload?.detail === 'string' ? payload.detail : `CSV request failed (HTTP ${response.status}).`)
+}
+
 export const api = {
   meta: () => fetch('/api/meta').then(json<Meta>),
   settings: () => fetch('/api/settings').then(json<PlateSettings>),
@@ -73,6 +93,10 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, template }),
     }).then(json<Label[]>),
+
+  csvColumns: (text: string) => csvRequest<CsvColumns>('columns', { text }),
+  csvPreview: (text: string, mapping: CsvMapping) => csvRequest<CsvPreview>('preview', { text, mapping }),
+  csvImport: (text: string, mapping: CsvMapping) => csvRequest<Label[]>('import', { text, mapping }),
 
   importLibrary: (labels: Label[]) =>
     fetch('/api/library/import', {

@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import bulk, fit, icons, scad, settings as settings_store, store, threemf
+from . import bulk, fit, icons, library_csv, scad, settings as settings_store, store, threemf
 from .scad import RenderError
 from .models import (FASTENER_DRIVERS, FASTENER_HEADS, FASTENER_SHAFTS,
                      FASTENER_THREADS, FONT_STYLES, FONTS, HARDWARE, Label)
@@ -128,6 +128,55 @@ class ImportRequest(BaseModel):
 @app.post("/api/library/import")
 def api_import_library(req: ImportRequest) -> list[Label]:
     return store.replace_all(req.labels)
+
+
+@app.get("/api/library/export.csv")
+def api_export_library_csv() -> Response:
+    try:
+        contents = library_csv.export_labels(store.list_labels())
+    except library_csv.CsvError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return Response(
+        contents,
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="cullenect-labels.csv"'},
+    )
+
+
+class CsvFile(BaseModel):
+    text: str
+
+
+class CsvImport(CsvFile):
+    mapping: dict[str, int]
+
+
+@app.post("/api/library/csv/columns")
+def api_csv_columns(req: CsvFile) -> dict:
+    try:
+        headers, mapping = library_csv.inspect_columns(req.text)
+    except library_csv.CsvError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    format_column = headers.index(library_csv.FORMAT_HEADER) if library_csv.FORMAT_HEADER in headers else None
+    return {"headers": headers, "fields": list(library_csv.FIELDS), "mapping": mapping, "format_column": format_column}
+
+
+def _csv_labels(req: CsvImport) -> list[Label]:
+    try:
+        return library_csv.build_labels(req.text, req.mapping)
+    except library_csv.CsvError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/library/csv/preview")
+def api_csv_preview(req: CsvImport) -> BulkPreview:
+    labels = _csv_labels(req)
+    return BulkPreview(count=len(labels), labels=labels)
+
+
+@app.post("/api/library/csv/import", status_code=201)
+def api_csv_import(req: CsvImport) -> list[Label]:
+    return store.add_many(_csv_labels(req))
 
 
 # -------------------------------------------------------------------- renders

@@ -3,6 +3,7 @@ import { api, download } from './api'
 import { AboutDialog } from './components/AboutDialog'
 import { AccessoriesDialog } from './components/AccessoriesDialog'
 import { BulkPasteDialog } from './components/BulkPasteDialog'
+import { CsvImportDialog } from './components/CsvImportDialog'
 import { LabelDialog } from './components/LabelDialog'
 import { LabelList } from './components/LabelList'
 import { PlatePreview } from './components/PlatePreview'
@@ -27,6 +28,7 @@ export default function App() {
   const [toast, setToast] = useState('')
   const [newOpen, setNewOpen] = useState(false)
   const [bulkOpen, setBulkOpen] = useState(false)
+  const [csvOpen, setCsvOpen] = useState(false)
   // Shown once, then only on request. Remembering the dismissal locally is enough — it's a
   // reading preference, not data worth putting on the server.
   const [aboutOpen, setAboutOpen] = useState(
@@ -148,6 +150,13 @@ export default function App() {
     catch (e) { flash(`Export failed: ${(e as Error).message}`) } finally { setBusy('') }
   }
 
+  const appendLabels = (created: Label[]) => {
+    setLabels((prev) => [...prev, ...created])
+    setChecked((prev) => new Set([...prev, ...created.map((label) => label.id)]))
+    if (created.length) setSelectedId(created[0].id)
+    flash(`Added ${created.length} label${created.length === 1 ? '' : 's'}.`)
+  }
+
   const importLibrary = async (file: File) => {
     try {
       const parsed = JSON.parse(await file.text())
@@ -180,8 +189,13 @@ export default function App() {
           <button className={btnPrimary} onClick={() => setNewOpen(true)}>+ New label</button>
           <button className={btn} onClick={() => setBulkOpen(true)}>Paste a list</button>
           <button className={btn} onClick={() => setAccessoriesOpen(true)}>Sockets</button>
-          <button className={btn} onClick={() => download('/api/library/export')}>Export JSON</button>
-          <button className={btn} onClick={() => fileRef.current?.click()}>Import JSON</button>
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <button className={btn} onClick={() => download('/api/library/export')}>Export JSON backup</button>
+          <button className={btn} onClick={() => fileRef.current?.click()}>Restore JSON backup</button>
+          <button className={btn} onClick={() => void download('/api/library/export.csv').catch(
+            (e) => flash(`CSV export failed: ${e.message}`))}>Export CSV</button>
+          <button className={btn} onClick={() => setCsvOpen(true)}>Import CSV</button>
           <input ref={fileRef} type="file" accept="application/json" className="hidden"
                  onChange={(e) => { const f = e.target.files?.[0]; if (f) importLibrary(f); e.target.value = '' }} />
         </div>
@@ -313,15 +327,18 @@ export default function App() {
           knownTags={knownTags}
           onCancel={() => setBulkOpen(false)}
           onDone={(created) => {
-            setLabels((prev) => [...prev, ...created])
-            setChecked((prev) => {
-              const next = new Set(prev)
-              created.forEach((l) => next.add(l.id))
-              return next
-            })
-            if (created.length) setSelectedId(created[0].id)
+            appendLabels(created)
             setBulkOpen(false)
-            flash(`Added ${created.length} label${created.length === 1 ? '' : 's'}.`)
+          }}
+        />
+      )}
+
+      {csvOpen && (
+        <CsvImportDialog
+          onCancel={() => setCsvOpen(false)}
+          onDone={(created) => {
+            appendLabels(created)
+            setCsvOpen(false)
           }}
         />
       )}
