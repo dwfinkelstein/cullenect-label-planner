@@ -154,6 +154,53 @@ def test_a_pasted_list_becomes_the_labels_it_previewed(browser):
         page.close()
 
 
+def test_csv_mapping_requires_a_current_preview_before_append(browser):
+    page = open_app(browser, 390, 844)
+    added = []
+    try:
+        url = f"{BASE}/api/labels"
+        before = page.request.get(url).json()
+        page.get_by_role("button", name="Import CSV", exact=True).click()
+        dialog = page.get_by_role("dialog", name="Import CSV spreadsheet")
+        file_input = dialog.get_by_label("CSV file")
+        file_input.set_input_files({
+            "name": "bad.csv", "mimeType": "text/csv", "buffer": b'Part,Copies\n"bad',
+        })
+        expect(dialog.get_by_role("alert")).to_contain_text("line 2")
+        assert page.request.get(url).json() == before
+        file_input.set_input_files({
+            "name": "stock.csv", "mimeType": "text/csv",
+            "buffer": b'Copies,Part,Note\r\n2,0007,"washer, zinc"\r\n3,0007,second\r\n',
+        })
+        dialog.get_by_label("Text", exact=True).select_option("1")
+        dialog.get_by_label("Quantity", exact=True).select_option("0")
+        dialog.get_by_role("button", name="Preview labels").click()
+        expect(dialog.get_by_role("heading", name="2 labels to add · 5 total copies")).to_be_visible()
+        expect(dialog.get_by_role("button", name="Add 2 labels")).to_be_enabled()
+        assert page.request.get(url).json() == before
+
+        dialog.get_by_label("Second text", exact=True).select_option("2")
+        expect(dialog.get_by_role("button", name="Add labels")).to_be_disabled()
+        dialog.get_by_role("button", name="Preview labels").click()
+        expect(dialog.get_by_text("washer, zinc", exact=True)).to_be_visible()
+        assert page.request.get(url).json() == before
+        dialog.get_by_role("button", name="Add 2 labels").click()
+        expect(dialog).to_be_hidden()
+
+        after = page.request.get(url).json()
+        added = after[len(before):]
+        assert after[:len(before)] == before
+        assert [label["text1"]["text"] for label in added] == ["0007", "0007"]
+        assert [label["qty"] for label in added] == [2, 3]
+        assert added[0]["text2"]["text"] == "washer, zinc"
+        assert added[0]["id"] != added[1]["id"]
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+    finally:
+        for label in added:
+            page.request.delete(f"{BASE}/api/labels/{label['id']}")
+        page.close()
+
+
 def test_the_plate_preview_reports_progress_and_completes(browser):
     page = open_app(browser, 1500, 950)
     try:

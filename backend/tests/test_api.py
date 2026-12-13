@@ -7,6 +7,8 @@ the same bytes as the export.
 
 Renderer-dependent tests skip when OpenSCAD isn't installed.
 """
+import csv
+import io
 import os
 import shutil
 import tempfile
@@ -95,6 +97,115 @@ def test_bulk_preview_reports_exactly_what_would_be_created():
 
 def test_an_empty_paste_creates_nothing():
     assert client.post("/api/labels/bulk", json={"text": "\n# only a comment\n"}).status_code == 422
+
+
+# --- spreadsheet CSV ------------------------------------------------------------------
+
+def test_csv_round_trip_with_preview_keeps_exported_fields_and_appends():
+    original = {
+        "name": "00042", "text1": {"text": "0007", "font": "Montserrat"},
+        "text2": {"text": 'Fit, say "yes"\nthen count'},
+        "width_u": 2.5, "qty": 3, "surface": "deboss", "text_color": "#123ABC",
+        "fastener": {"show": True, "head": "pan", "driver": "torx",
+                     "shaft": "tapping", "threads": "partial", "flange": True},
+        "hardware": "washer", "tags": ["kit, alpha", 'marked "A"', "semi;colon", ""],
+    }
+    other = {**original, "qty": 4, "fastener": {**original["fastener"], "show": False}}
+    assert client.post("/api/library/import", json={"labels": [original, other]}).status_code == 200
+    backup = client.get("/api/library/export").json()["labels"]
+    before = store.LIBRARY_PATH.read_bytes()
+
+    response = client.get("/api/library/export.csv")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/csv")
+    assert response.headers["content-disposition"] == 'attachment; filename="cullenect-labels.csv"'
+    text = response.content.decode("utf-8-sig")
+    records = list(csv.DictReader(io.StringIO(text, newline="")))
+    assert len(records) == 2
+    assert records[0]["Second text"] == original["text2"]["text"]
+    assert records[0]["Text"] == "'0007"
+    assert "id" not in records[0]
+
+    inspection = client.post("/api/library/csv/columns", json={"text": text})
+    assert inspection.status_code == 200
+    mapping = inspection.json()["mapping"]
+    request = {"text": text, "mapping": mapping}
+    preview = client.post("/api/library/csv/preview", json=request)
+    assert preview.status_code == 200
+    assert preview.json()["count"] == 2
+    assert store.LIBRARY_PATH.read_bytes() == before
+
+    response = client.post("/api/library/csv/import", json=request)
+    assert response.status_code == 201
+    created = response.json()
+    assert len({label["id"] for label in [*backup, *created]}) == 4
+    assert client.get("/api/library/export").json()["labels"] == [*backup, *created]
+    for old, proposed, new in zip(backup, preview.json()["labels"], created, strict=True):
+        assert {**new, "id": "", "created_at": None, "updated_at": None} == proposed
+        for field in ("name", "width_u", "qty", "surface", "text_color", "hardware", "tags"):
+            assert new[field] == old[field]
+        for field in ("text1", "text2"):
+            assert new[field]["text"] == old[field]["text"]
+        for field in ("show", "head", "driver", "shaft", "threads"):
+            assert new["fastener"][field] == old["fastener"][field]
+        assert old["text1"]["font"] == "Montserrat" and new["text1"]["font"] == "Open Sans"
+        assert old["fastener"]["flange"] and not new["fastener"]["flange"]
+        assert new["text2"]["align"] == "right"
+
+
+def test_mapped_foreign_csv_preserves_text_and_does_not_deduplicate():
+    text = (
+        '\ufeffCopies,Parts ID,Notes,Labels,Finish,Type\r\n'
+        '3,0009,"Small, zinc","bin A; drawer 2",washer,unused\r\n'
+        "3,0009,'0010,,washer,unused\r\n"
+        '3,0009,"Small, zinc","bin A; drawer 2",washer,unused\r\n'
+    )
+    request = {"text": text, "mapping": {"Text": 1, "Quantity": 0, "Second text": 2,
+                                          "Tags": 3, "Hardware": 4}}
+    assert not store.LIBRARY_PATH.exists()
+    preview = client.post("/api/library/csv/preview", json=request)
+    assert preview.status_code == 200
+    assert not store.LIBRARY_PATH.exists()
+    labels = preview.json()["labels"]
+    assert len(labels) == 3 and labels[0] == labels[2]
+    assert [label["text1"]["text"] for label in labels] == ["0009"] * 3
+    assert [label["qty"] for label in labels] == [3] * 3
+    assert labels[0]["tags"] == ["bin A", "drawer 2"]
+    assert labels[0]["text2"]["text"] == "Small, zinc"
+    assert labels[1]["text2"]["text"] == "'0010"
+
+
+def test_csv_formula_like_text_has_reversible_export_prefixes():
+    formula_like = ["=1+1", "  +7", "-3", "@demo", "\tplain", "'literal", "plain"]
+    assert client.post("/api/library/import", json={
+        "labels": [{"text1": {"text": value}} for value in formula_like],
+    }).status_code == 200
+    text = client.get("/api/library/export.csv").content.decode("utf-8-sig")
+    records = list(csv.DictReader(io.StringIO(text, newline="")))
+    assert [record["Text"] for record in records] == ["'" + s for s in formula_like[:-1]] + ["plain"]
+    mapping = client.post("/api/library/csv/columns", json={"text": text}).json()["mapping"]
+    labels = client.post("/api/library/csv/preview", json={"text": text, "mapping": mapping}).json()["labels"]
+    assert [label["text1"]["text"] for label in labels] == formula_like
+
+
+@pytest.mark.parametrize(("text", "mapping", "reason"), [
+    ('Text,Quantity\n"unterminated', {"Text": 0}, "line 2"),
+    ("Text,Quantity\nfirst,2\nshort\n", {"Text": 0}, "line 3"),
+    ("Text,Quantity\nfirst,2\nsecond,0\n", {"Text": 0, "Quantity": 1}, "line 3"),
+    ("Text,Quantity\nfirst,2\nsecond,1.5\n", {"Text": 0, "Quantity": 1}, "Quantity"),
+    ("Text\nokay\n", {"Text": 1}, "outside the header"),
+    ("Contents\nokay\n", {}, "Map Text"),
+    ("Text\n", {"Text": 0}, "no data rows"),
+    ("Text,Tags\nok,[oops\n", {"Text": 0, "Tags": 1}, "Tags"),
+])
+def test_rejected_csv_never_writes_a_partial_batch(text, mapping, reason):
+    assert client.post("/api/library/import", json={"labels": [{"name": "sentinel"}]}).status_code == 200
+    before = store.LIBRARY_PATH.read_bytes()
+    for endpoint in ("preview", "import"):
+        response = client.post(f"/api/library/csv/{endpoint}", json={"text": text, "mapping": mapping})
+        assert response.status_code == 422
+        assert reason in response.json()["detail"]
+        assert store.LIBRARY_PATH.read_bytes() == before
 
 
 # --- plate ----------------------------------------------------------------------------
