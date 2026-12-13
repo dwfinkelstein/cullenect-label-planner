@@ -208,6 +208,29 @@ def test_rejected_csv_never_writes_a_partial_batch(text, mapping, reason):
         assert store.LIBRARY_PATH.read_bytes() == before
 
 
+def test_csv_rejects_deeply_nested_tags_without_changing_library():
+    assert client.post("/api/library/import", json={"labels": [{"name": "sentinel"}]}).status_code == 200
+    before = store.LIBRARY_PATH.read_bytes()
+    depth = 4096
+    nested_tags = "[" * depth + "0" + "]" * depth
+    payload = {
+        "text": f"Text,Tags\nfirst,stock\nsecond,{nested_tags}\n",
+        "mapping": {"Text": 0, "Tags": 1},
+    }
+
+    with TestClient(app, raise_server_exceptions=False) as http:
+        responses = []
+        for endpoint in ("preview", "import"):
+            responses.append(http.post(f"/api/library/csv/{endpoint}", json=payload))
+            assert store.LIBRARY_PATH.read_bytes() == before
+
+    assert [response.status_code for response in responses] == [422, 422]
+    for response in responses:
+        detail = response.json()["detail"]
+        assert detail.startswith("CSV line 3, Tags needs a ")
+        assert "JSON list of text values" in detail
+
+
 def test_csv_accepts_maximum_rows_and_columns_without_confusing_quoted_delimiters():
     field = 'quoted,"' + "," * 65 + '\nsecond line'
     buffer = io.StringIO(newline="")

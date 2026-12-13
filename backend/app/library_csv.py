@@ -171,7 +171,7 @@ def _tags(value: str, line: int) -> list[str]:
         return [tag.strip() for tag in value.split(";") if tag.strip()]
     try:
         tags = json.loads(value)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise CsvError(f"CSV line {line}, Tags needs a valid JSON list of text values.") from exc
     if not isinstance(tags, list) or any(not isinstance(tag, str) for tag in tags):
         raise CsvError(f"CSV line {line}, Tags needs a JSON list of text values.")
