@@ -162,7 +162,7 @@ def test_csv_mapping_requires_a_current_preview_before_append(browser):
         before = page.request.get(url).json()
         page.get_by_role("button", name="Import CSV", exact=True).click()
         dialog = page.get_by_role("dialog", name="Import CSV spreadsheet")
-        file_input = dialog.get_by_label("CSV file")
+        file_input = dialog.get_by_label("Choose CSV file", exact=True)
         file_input.set_input_files({
             "name": "bad.csv", "mimeType": "text/csv", "buffer": b'Part,Copies\n"bad',
         })
@@ -172,6 +172,7 @@ def test_csv_mapping_requires_a_current_preview_before_append(browser):
             "name": "stock.csv", "mimeType": "text/csv",
             "buffer": b'Copies,Part,Note\r\n2,0007,"washer, zinc"\r\n3,0007,second\r\n',
         })
+        expect(dialog.get_by_text("stock.csv", exact=True)).to_be_visible()
         dialog.get_by_label("Text", exact=True).select_option("1")
         dialog.get_by_label("Quantity", exact=True).select_option("0")
         dialog.get_by_role("button", name="Preview labels").click()

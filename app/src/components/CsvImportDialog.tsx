@@ -97,28 +97,32 @@ export function CsvImportDialog({ onCancel, onDone }: {
           <p className="text-sm text-slate-300">
             Add labels from a UTF-8, comma-separated file with column headers. JSON backups preserve IDs and styling.
           </p>
-          <div className="space-y-1.5">
-            <label className="block text-sm font-medium text-slate-200" htmlFor="csv-file">CSV file</label>
-            <input id="csv-file" type="file" accept=".csv,text/csv" disabled={busy} className="block w-full text-sm text-slate-300"
+          <div className="flex flex-wrap items-center gap-2">
+            <input id="csv-file" type="file" accept=".csv,text/csv" disabled={busy} className="peer sr-only"
                    onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void readFile(file) }} />
-            {fileName && <p className="break-all text-xs text-slate-400">{fileName}</p>}
+            <label htmlFor="csv-file"
+                   className={`${button} cursor-pointer peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-400 peer-disabled:cursor-default peer-disabled:opacity-40`}>
+              Choose CSV file
+            </label>
+            {fileName && <p className="break-all text-xs text-slate-400" aria-live="polite">{fileName}</p>}
           </div>
           {columns && (
             <fieldset className="min-w-0 space-y-2" disabled={busy}>
               <legend className="text-sm font-semibold text-slate-200">Map spreadsheet columns</legend>
               <p className="text-xs text-slate-400">Map at least one label text or name. Skipped fields use the label defaults.</p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {columns.fields.map((field) => (
-                  <label key={field} className="block min-w-0 text-xs text-slate-300">
-                    <span className="mb-1 block">{field}</span>
-                    <select className="w-full rounded-md border border-slate-700 bg-slate-800 p-1.5 text-sm"
+                {columns.fields.map((field, position) => (
+                  <div key={field} className="min-w-0 text-xs text-slate-300">
+                    <label htmlFor={`csv-field-${position}`} className="mb-1 block">{field}</label>
+                    <select id={`csv-field-${position}`}
+                            className="w-full rounded-md border border-slate-700 bg-slate-800 p-1.5 text-sm"
                             value={mapping[field] ?? ''} onChange={(e) => changeMapping(field, e.target.value)}>
                       <option value="">Skip</option>
                       {columns.headers.map((header, index) => index !== columns.format_column && (
                         <option key={index} value={index}>{header || 'Untitled'} (column {index + 1})</option>
                       ))}
                     </select>
-                  </label>
+                  </div>
                 ))}
               </div>
             </fieldset>
