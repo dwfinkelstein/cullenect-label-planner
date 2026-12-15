@@ -6,10 +6,12 @@
 # substitutes a missing family silently, changing the printed label with no error), and
 # whether the data volume really survives the container being replaced.
 #
-# Usage:  scripts/smoke-image.sh [base-url]        default http://localhost:8080
+# Usage:  PLANNER_ACCESS_TOKEN=<token> scripts/smoke-image.sh [base-url]   default http://localhost:8080
 set -euo pipefail
 
 BASE="${1:-http://localhost:8080}"
+: "${PLANNER_ACCESS_TOKEN:?set PLANNER_ACCESS_TOKEN to the planner's access token}"
+curl() { command curl -H "Authorization: Bearer $PLANNER_ACCESS_TOKEN" "$@"; }
 fail=0
 
 say()  { printf '  %-52s %s\n' "$1" "$2"; }

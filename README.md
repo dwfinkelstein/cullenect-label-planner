@@ -56,8 +56,14 @@ Cullenect slots into bins of your own design.
 One command, nothing to install but Docker:
 
 ```bash
-docker run -p 8080:80 -v cullenect-data:/data ghcr.io/dwfinkelstein/cullenect-label-planner:latest
+docker run -p 127.0.0.1:8080:80 -v cullenect-data:/data ghcr.io/dwfinkelstein/cullenect-label-planner:latest
 ```
+
+The API needs an access token. On first start the planner generates one and keeps it in
+the data volume; print it with `docker exec <container> cat /data/access-token` (or set your
+own with `-e PLANNER_ACCESS_TOKEN=...`), then open `http://localhost:8080/?token=<token>` once
+— the browser keeps a cookie after that. Scripts send `Authorization: Bearer <token>`.
+The port is published on `127.0.0.1` only; widen it deliberately if other devices need it.
 
 Then open <http://localhost:8080>. The image carries its own renderer and fonts, so there's
 nothing else to set up. Your labels live in the `cullenect-data` volume and survive upgrades —

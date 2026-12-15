@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="cull-api-"))
 os.environ.setdefault("RENDER_CACHE", tempfile.mkdtemp(prefix="cull-api-cache-"))
+os.environ.setdefault("PLANNER_ACCESS_TOKEN", "test-placeholder-token")
 
 from app import scad, store                                    # noqa: E402
 from app.main import app                                       # noqa: E402
@@ -26,7 +27,8 @@ from app.models import Label, TextBlock                        # noqa: E402
 HAVE_OPENSCAD = shutil.which(scad.OPENSCAD) is not None or Path(scad.OPENSCAD).exists()
 needs_openscad = pytest.mark.skipif(not HAVE_OPENSCAD, reason="OpenSCAD not available")
 
-client = TestClient(app)
+client = TestClient(
+    app, headers={"Authorization": f"Bearer {os.environ['PLANNER_ACCESS_TOKEN']}"})
 
 
 @pytest.fixture(autouse=True)
@@ -351,3 +353,27 @@ def test_the_suggested_font_sizes_actually_fit():
               "text1": {**long_text["text1"], "size": first["suggested_text1_size"]},
               "text2": {**long_text["text2"], "size": first["suggested_text2_size"]}}
     assert client.post("/api/labels/fit-check", json=shrunk).json()["fits"] is True
+
+
+# --- the API needs the access token -----------------------------------------------------
+
+@pytest.mark.parametrize("method,url", [
+    ("GET", "/api/labels"), ("GET", "/api/library/export"), ("POST", "/api/library/import"),
+    ("DELETE", "/api/labels/x"), ("GET", "/api/settings"), ("GET", "/api/health"),
+    ("POST", "/api/render/preview"), ("GET", "/api/accessories/label-spacer"),
+])
+def test_the_api_refuses_requests_without_the_access_token(method, url):
+    anon = TestClient(app)
+    for headers in ({}, {"Authorization": "Bearer wrong"}, {"Cookie": "planner_token=wrong"}):
+        r = anon.request(method, url, headers=headers, json={"labels": []})
+        assert r.status_code == 401
+    assert not store.LIBRARY_PATH.exists()
+
+
+def test_opening_the_app_with_the_token_signs_the_browser_in():
+    anon = TestClient(app)
+    token = os.environ["PLANNER_ACCESS_TOKEN"]
+    r = anon.get(f"/?token={token}", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert "httponly" in r.headers["set-cookie"].lower()
+    assert anon.get("/api/labels").status_code == 200
