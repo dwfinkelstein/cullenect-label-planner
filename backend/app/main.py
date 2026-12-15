@@ -6,6 +6,7 @@ and the OpenSCAD renderer.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import tempfile
 from pathlib import Path
@@ -15,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import bulk, fit, icons, scad, settings as settings_store, store, threemf
+from . import auth, bulk, fit, icons, scad, settings as settings_store, store, threemf
 from .scad import RenderError
 from .models import (FASTENER_DRIVERS, FASTENER_HEADS, FASTENER_SHAFTS,
                      FASTENER_THREADS, FONT_STYLES, FONTS, HARDWARE, Label)
@@ -24,6 +25,17 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("cullenect")
 
 app = FastAPI(title="Cullenect Label Planner", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app.add_middleware(auth.AccessTokenMiddleware)
+
+
+@app.on_event("startup")
+def _announce_access_token() -> None:
+    auth.access_token()
+    if os.environ.get(auth.TOKEN_ENV, "").strip():
+        log.info("API access token: taken from %s", auth.TOKEN_ENV)
+    else:
+        log.info("API access token: stored in %s — open the planner once with "
+                 "?token=<that value> to sign this browser in", auth.token_path())
 
 STATIC_DIR = Path(__file__).parent.parent / "static"
 MIME_3MF = "application/vnd.ms-package.3dmanufacturing-3dmodel+xml"

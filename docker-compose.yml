@@ -9,8 +9,10 @@ services:
     # image: ghcr.io/dwfinkelstein/cullenect-label-planner:latest
     container_name: cullenect-label-planner
     restart: unless-stopped
+    # Loopback only: anyone who can reach this port can use the planner's API once they
+    # have the access token. Widen it deliberately if other devices need the planner.
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     volumes:
       - cullenect-data:/data
 

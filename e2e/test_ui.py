@@ -16,15 +16,19 @@ Two classes of thing live here:
 Run against a running instance:
 
     pip install pytest playwright && playwright install chromium
-    E2E_BASE_URL=http://localhost:8080 pytest e2e -q
+    E2E_BASE_URL=http://localhost:8080 PLANNER_ACCESS_TOKEN=<token> pytest e2e -q
 """
 import os
 import re
+from urllib.parse import urlencode
 
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
 BASE = os.environ.get("E2E_BASE_URL", "http://localhost:8080")
+TOKEN = os.environ["PLANNER_ACCESS_TOKEN"]
+# Sets the access cookie and redirects to the app, so page.request is signed in too.
+SIGN_IN = f"{BASE}/?{urlencode({'token': TOKEN})}"
 
 # Widths that have historically broken, plus the ordinary ones between them.
 WIDTHS = [(3440, 1000), (1600, 950), (1280, 800), (1024, 768), (900, 800), (390, 844)]
@@ -50,7 +54,7 @@ def open_app(browser, width, height):
     page = browser.new_page(viewport={"width": width, "height": height})
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
-    page.goto(BASE, wait_until="networkidle", timeout=60_000)
+    page.goto(SIGN_IN, wait_until="networkidle", timeout=60_000)
     page.wait_for_timeout(1500)
     intro = page.get_by_role("dialog", name="About Cullenect labels")
     if intro.count():
@@ -172,7 +176,7 @@ def test_the_plate_preview_reports_progress_and_completes(browser):
 def test_a_first_visit_explains_the_system_and_credits_upstream(browser):
     """For some people this tool is how they first meet Cullenect labels."""
     page = browser.new_page(viewport={"width": 1400, "height": 950})
-    page.goto(BASE, wait_until="networkidle", timeout=60_000)
+    page.goto(SIGN_IN, wait_until="networkidle", timeout=60_000)
     try:
         intro = page.get_by_role("dialog", name="About Cullenect labels")
         expect(intro).to_be_visible(timeout=10_000)
